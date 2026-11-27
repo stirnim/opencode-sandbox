@@ -216,7 +216,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf '127.0.0.1 localhost\n::1 localhost\n' > "$hostsfile"
+# The container's hostname is its name; list it so sudo and friends can resolve it without DNS.
+cname="ocs-$base-$$"
+printf '127.0.0.1 localhost %s\n::1 localhost %s\n' "$cname" "$cname" > "$hostsfile"
 if ! is_ip "$MODEL_HOST"; then
   found="$(resolve "$MODEL_HOST")"; [ -n "$found" ] || die "cannot resolve the model host $MODEL_HOST"
   for ip in $found; do echo "$ip $MODEL_HOST" >> "$hostsfile"; done
@@ -248,7 +250,7 @@ done
 [ "$shell" -eq 1 ] && runargs+=(--entrypoint bash)
 tty=(-i); [ -t 0 ] && [ -t 1 ] && tty=(-it)
 [ "$shell" -eq 0 ] && echo "$L: starting opencode in $proj ($mode)"
-container run --rm "${tty[@]}" --name "ocs-$base-$$" "${runargs[@]}" \
+container run --rm "${tty[@]}" --name "$cname" "${runargs[@]}" \
   --cpus "$OCS_CPUS" --memory "$OCS_MEMORY" \
   -e OCS_MODEL_URL="$OCS_MODEL_URL" \
   -v "$hostsfile:/etc/hosts:ro" \
