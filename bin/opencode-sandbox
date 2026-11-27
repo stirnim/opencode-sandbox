@@ -208,7 +208,7 @@ case "$mode" in
 esac
 
 # ---- targets: IPs into the pf table, names also into the container's /etc/hosts ---------------------------
-hostsfile="$(mktemp -t ocs-hosts)" || exit 1
+hostsfile="$(mktemp "${TMPDIR:-/tmp}/ocs-hosts.XXXXXX")" || exit 1
 ips=()
 cleanup() {
   [ "${#ips[@]}" -gt 0 ] && sudo -n "$PFCTL" -a "$ANCHOR" -t ocs_allow -T delete "${ips[@]}" >/dev/null 2>&1
