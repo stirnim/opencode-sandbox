@@ -1,0 +1,48 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // opencode config of the sandbox, mounted read-only at /etc/opencode/opencode.jsonc.
+  // Edit freely, changes apply on the next start. The server URL comes from OCS_MODEL_URL in config.env.
+  // Do not put real API keys here: the agent can read this file.
+  "enabled_providers": ["local"],
+  "model": "local/@MODEL_ID@",
+  "small_model": "local/@MODEL_ID@",
+  "autoupdate": false,
+  "share": "disabled",
+  "instructions": ["/etc/opencode/sandbox.md"],
+  // System prompt of the build agent, from system-prompt.md next to this file (mounted read-only).
+  // It is opencode 1.19.5's default prompt, adapted to 2.x tool names (Bash -> Shell, Task -> Subagent,
+  // "ls tool" -> "glob tool"). Remove this "agent" block to use opencode's stock 2.x prompt.
+  // The key must be "prompt": opencode 2 reads this config format through its 1.x compatibility layer, which
+  // maps "prompt" to the system prompt but passes unknown keys such as "system" on as request-body fields,
+  // where OpenAI-compatible servers silently ignore them.
+  "agent": {
+    "build": {
+      "prompt": "{file:./system-prompt.md}"
+    }
+  },
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local model server",
+      "options": {
+        "baseURL": "{env:OCS_MODEL_URL}",
+        "apiKey": "dummy"
+      },
+      "models": {
+        "@MODEL_ID@": {
+          "name": "@MODEL_NAME@",
+          "reasoning": true,
+          "tool_call": true,
+          "attachment": true,
+          "modalities": { "input": ["text", "image"], "output": ["text"] },
+          "limit": { "context": @CONTEXT@, "output": @OUTPUT@ },
+          "cost": { "input": 0, "output": 0, "cache_read": 0, "cache_write": 0 },
+          "variants": {
+            "off": { "reasoningEffort": "none" },
+            "high": { "reasoningEffort": "high" }
+          }
+        }
+      }
+    }
+  }
+}

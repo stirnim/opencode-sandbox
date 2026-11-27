@@ -1,0 +1,20 @@
+#!/bin/sh
+# Container entrypoint. In --sandbox mode, refuse to start if the internet is reachable, as a second line of
+# defence behind the launcher's own pf check.
+set -u
+
+if [ "${OCS_ALLOW_OPEN:-0}" != 1 ]; then
+  if curl -s -o /dev/null --max-time 3 http://1.1.1.1 \
+     || curl -gs -o /dev/null --max-time 3 'http://[2606:4700:4700::1111]'; then
+    echo "opencode-sandbox: the internet is reachable in --sandbox mode, refusing to start. Re-run install.sh." >&2
+    exit 1
+  fi
+fi
+
+# TUI settings from the host, copied so the TUI can save changes during the session.
+[ -f /etc/opencode/cli.json ] && cp /etc/opencode/cli.json "$HOME/.config/opencode/cli.json"
+
+curl -s -o /dev/null --max-time 5 "$OCS_MODEL_URL/models" \
+  || echo "opencode-sandbox: warning, the model server is not reachable at $OCS_MODEL_URL" >&2
+
+exec opencode "$@"

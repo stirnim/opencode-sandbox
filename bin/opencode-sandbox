@@ -1,0 +1,259 @@
+#!/bin/bash
+# opencode 2 in a throwaway Apple container VM, with the network policy enforced by pf on this Mac.
+# Installed and kept up to date by install.sh. See README.md.
+#
+# Usage:  cd <project> && opencode-sandbox [MODE] [--shell] [--rebuild] [TARGET ...] [-- ARGS]
+#   MODE      --web      internet yes, LAN and this Mac no, except the model server and TARGETs
+#             --sandbox  only the model server and TARGETs
+#             --open     no network filter (the filesystem stays isolated)
+#             The default is OCS_MODE in config.env (an exported OCS_MODE wins).
+#   TARGET    host, IP, CIDR or URL the sandbox may also reach for this session (the port is ignored)
+#   --shell   start bash instead of opencode; ARGS go to bash then
+#   --rebuild rebuild the image (it is rebuilt automatically when its inputs change)
+#   --check   test the network policy of --sandbox and --web, then exit
+#   ARGS      passed to opencode, e.g.  -- --continue   or   -- run "explain this repo"
+
+OCS_HOME="${OCS_HOME:-$HOME/.config/opencode-sandbox}"
+LIB="$OCS_HOME/lib"
+ANCHOR=com.apple/ocs
+PF_FILE=/etc/pf.anchors/ocs
+PFCTL=/sbin/pfctl
+L="$(basename "$0")"
+
+die() { echo "$L: $*" >&2; exit 1; }
+
+[ -f "$OCS_HOME/config.env" ] || die "missing $OCS_HOME/config.env, run install.sh"
+env_mode="${OCS_MODE:-}"
+OCS_MODEL_URL= OCS_MODE=web OCS_CPUS=4 OCS_MEMORY=8G OCS_OPENCODE_VERSION=host OCS_IMAGE=ocs
+OCS_SBX_SUBNET=192.168.65.0/24 OCS_SBX_SUBNET6=fdb7:c5c4:9789:8985::/64
+OCS_WEB_SUBNET=192.168.66.0/24 OCS_WEB_SUBNET6=fdb7:c5c4:9789:8986::/64
+. "$OCS_HOME/config.env"
+[ -n "$env_mode" ] && OCS_MODE="$env_mode"
+[ -n "$OCS_MODEL_URL" ] || die "OCS_MODEL_URL is not set in $OCS_HOME/config.env"
+
+web_gw="${OCS_WEB_SUBNET%/*}"; web_gw="${web_gw%.*}.1"
+hostport="${OCS_MODEL_URL#*://}"; hostport="${hostport%%/*}"
+case "$hostport" in
+  *:*) MODEL_HOST="${hostport%:*}"; MODEL_PORT="${hostport##*:}" ;;
+  *)   MODEL_HOST="$hostport"; case "$OCS_MODEL_URL" in https:*) MODEL_PORT=443 ;; *) MODEL_PORT=80 ;; esac ;;
+esac
+
+is_ip() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?$ ]]; }
+resolve() { dscacheutil -q host -a name "$1" | awk '/^ip_address:/ {print $2}' | sort -u; }
+
+print_pf() {
+  sed -e "s#@SBX_NET@#$OCS_SBX_SUBNET#g" -e "s#@SBX_NET6@#$OCS_SBX_SUBNET6#g" \
+      -e "s#@WEB_NET@#$OCS_WEB_SUBNET#g" -e "s#@WEB_NET6@#$OCS_WEB_SUBNET6#g" -e "s#@WEB_GW@#$web_gw#g" \
+      -e "s#@MODEL_HOST@#$MODEL_HOST#g" -e "s#@MODEL_PORT@#$MODEL_PORT#g" "$LIB/pf.conf.in"
+}
+
+GH_API=https://api.github.com/repos/anomalyco/opencode/releases
+
+# Newest opencode 2 release. Asked from GitHub only when there is no cached answer or `fresh` is passed.
+latest_version() {
+  local cache="$OCS_HOME/.latest-version" v
+  if [ "${1:-}" = fresh ] || [ ! -s "$cache" ]; then
+    v="$(curl -fsSL "$GH_API?per_page=100" | grep -o '"tag_name": *"v2\.[0-9]*\.[0-9]*"' | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+    [ -n "$v" ] || { [ -s "$cache" ] && cat "$cache" && return; die "could not get the latest opencode 2 release from GitHub"; }
+    echo "$v" > "$cache"
+  fi
+  cat "$cache"
+}
+
+# Version of the opencode on this Mac, cached by binary path and mtime (running it takes a moment).
+host_version() {
+  local bin mtime cache="$OCS_HOME/.host-version" v
+  bin="$(command -v opencode 2>/dev/null)" || return 1
+  mtime="$(stat -L -f %m "$bin" 2>/dev/null)" || return 1
+  if [ -s "$cache" ] && [ "$(cut -d' ' -f1,2 "$cache")" = "$bin $mtime" ]; then
+    cut -d' ' -f3 "$cache"; return
+  fi
+  v="$("$bin" --version </dev/null 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+  [ -n "$v" ] || return 1
+  echo "$bin $mtime $v" > "$cache"
+  echo "$v"
+}
+
+# OCS_OPENCODE_VERSION: host (match this Mac, else latest), latest, or a fixed version like 2.4.2.
+resolve_version() {
+  local v
+  case "$OCS_OPENCODE_VERSION" in
+    host|"") v="$(host_version)"
+             case "$v" in 2.*) echo "$v"; return ;; esac
+             latest_version "${1:-}" ;;
+    latest)  latest_version "${1:-}" ;;
+    *)       echo "${OCS_OPENCODE_VERSION#v}" ;;
+  esac
+}
+
+# Image tag: opencode version plus a hash of everything that goes into the image, so editing
+# extra-packages.txt or updating the scripts rebuilds automatically on the next start.
+image_tag() {
+  local h
+  h="$(cat "$LIB/Dockerfile" "$LIB/ocs-entry" "$LIB/sandbox.md" "$OCS_HOME/extra-packages.txt" 2>/dev/null; id -u)"
+  echo "$OCS_IMAGE:$OC_VERSION-$(printf '%s' "$h" | shasum -a 256 | cut -c1-8)"
+}
+
+build() {
+  local sha ctx rc
+  sha="$(curl -fsSL "$GH_API/tags/v$OC_VERSION" \
+    | awk '/"name": "opencode-linux-arm64.tar.gz"/ {f=1} f && /"digest":/ {gsub(/.*sha256:|".*/, ""); print; exit}')"
+  [ "${#sha}" -eq 64 ] || die "could not get the checksum of opencode $OC_VERSION from GitHub"
+  ctx="$(mktemp -d)" || exit 1
+  cp "$LIB/Dockerfile" "$LIB/ocs-entry" "$LIB/sandbox.md" "$ctx/"
+  cp "$OCS_HOME/extra-packages.txt" "$ctx/" 2>/dev/null || : > "$ctx/extra-packages.txt"
+  echo "$L: building $IMAGE_TAG"
+  container build --build-arg UID="$(id -u)" --build-arg OC_VERSION="$OC_VERSION" \
+    --build-arg OC_SHA256="$sha" -t "$IMAGE_TAG" "$ctx"
+  rc=$?; rm -rf "$ctx"
+  [ "$rc" -eq 0 ] || return "$rc"
+  # drop older images
+  container image ls 2>/dev/null | awk -v r="$OCS_IMAGE" -v t="${IMAGE_TAG#*:}" '$1 == r && $2 != t {print $1":"$2}' \
+    | while read -r old; do container image rm "$old" >/dev/null 2>&1 && echo "$L: removed old image $old"; done
+  return 0
+}
+
+ensure_net() {   # name subnet subnet6 (pinned, pf.conf relies on them)
+  container network inspect "$1" >/dev/null 2>&1 \
+    || container network create --subnet "$2" --subnet-v6 "$3" "$1" >/dev/null \
+    || die "could not create network $1 ($2)"
+}
+
+pf_active() {
+  sudo -n "$PFCTL" -s info 2>/dev/null | grep -q '^Status: Enabled' \
+    && [ -n "$(sudo -n "$PFCTL" -a "$ANCHOR" -s rules 2>/dev/null)" ]
+}
+
+ensure_pf() {   # fail closed: never start a filtered mode without the rules
+  print_pf | cmp -s - "$PF_FILE" || die "$PF_FILE does not match config.env, re-run install.sh"
+  pf_active && return 0
+  sudo -n "$PFCTL" -a "$ANCHOR" -f "$PF_FILE" >/dev/null 2>&1
+  sudo -n "$PFCTL" -s info 2>/dev/null | grep -q '^Status: Enabled' || sudo -n "$PFCTL" -E >/dev/null 2>&1
+  pf_active || die "pf rules are not active and could not be loaded, re-run install.sh"
+  echo "$L: loaded the pf rules"
+}
+
+check() {
+  local dir router rc=0 mode
+  dir="$(mktemp -d)"; cd "$dir" || exit 1
+  router="$(route -n get default 2>/dev/null | awk '/gateway:/ {print $2}')"
+  [ "$router" = "$MODEL_HOST" ] && router=""
+  for mode in sandbox web; do
+    local inet=no; [ "$mode" = web ] && inet=yes
+    echo "--$mode"
+    "$0" "--$mode" --shell -- -c '
+      rc=0
+      t() { if eval "$2" >/dev/null 2>&1; then r=yes; else r=no; fi
+            if [ "$r" = "$3" ]; then s=ok; else s=FAIL; rc=1; fi
+            printf "  %-36s %-4s %s\n" "$1" "$r" "$s"; }
+      t "model server ($OCS_MODEL_URL)" "curl -fsS -m 5 -o /dev/null \$OCS_MODEL_URL/models" yes
+      t "internet (http://1.1.1.1)"     "curl -sS -m 5 -o /dev/null http://1.1.1.1" '"$inet"'
+      [ -n "'"$router"'" ] && t "LAN router (http://'"$router"')" "curl -sS -m 3 -o /dev/null http://'"$router"'" no
+      exit $rc' </dev/null || rc=1
+  done
+  cd / && rm -rf "$dir" "$HOME/.local/share/opencode-sandbox/$(basename "$dir")"
+  [ "$rc" -eq 0 ] && echo "$L: network policy ok" || echo "$L: network policy check FAILED" >&2
+  return "$rc"
+}
+
+# ---- arguments ------------------------------------------------------------------------------------------
+mode="$OCS_MODE" shell=0 rebuild=0 targets=() args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --web|--sandbox|--open) mode="${1#--}" ;;
+    --shell) shell=1 ;;
+    --rebuild) rebuild=1 ;;
+    --build-only)
+      OC_VERSION="$(resolve_version fresh)" || exit 1; IMAGE_TAG="$(image_tag)"
+      build; exit $? ;;
+    --print-pf) print_pf; exit $? ;;
+    --check) check; exit $? ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) shift; args=("$@"); break ;;
+    -*) die "unknown option $1 (see --help)" ;;
+    *) targets+=("$1") ;;
+  esac
+  shift
+done
+
+proj="$(pwd -P)"
+case "$proj" in
+  /|"$HOME"|"$HOME/Documents"|"$HOME/Desktop"|"$HOME/Downloads"|"$HOME/Library"*|"$HOME/.config"*|"$HOME/.ssh"*)
+    die "refusing to mount $proj, cd into a project" ;;
+esac
+base="$(basename "$proj")"; base="${base//[!A-Za-z0-9_.-]/-}"
+state="$HOME/.local/share/opencode-sandbox/$base"   # the VM's ~/.local/share: sessions, plugin data
+mkdir -p "$state" || exit 1
+
+container system status >/dev/null 2>&1 || container system start --enable-kernel-install || die "container engine not running"
+if [ "$rebuild" -eq 1 ]; then OC_VERSION="$(resolve_version fresh)"; else OC_VERSION="$(resolve_version)"; fi
+[ -n "$OC_VERSION" ] || exit 1
+IMAGE_TAG="$(image_tag)"
+if [ "$rebuild" -eq 1 ] || ! container image inspect "$IMAGE_TAG" >/dev/null 2>&1; then
+  [ "$rebuild" -eq 0 ] && echo "$L: no image for opencode $OC_VERSION with the current files yet"
+  build || exit 1
+fi
+
+# The agent has sudo in the VM. In the filtered modes root must not be able to change its IP or forge packets.
+nocaps=(--cap-drop CAP_NET_ADMIN --cap-drop CAP_NET_RAW)
+case "$mode" in
+  sandbox) ensure_pf; ensure_net ocs "$OCS_SBX_SUBNET" "$OCS_SBX_SUBNET6"
+           runargs=(--network ocs --no-dns "${nocaps[@]}") ;;
+  web)     ensure_pf; ensure_net ocs-web "$OCS_WEB_SUBNET" "$OCS_WEB_SUBNET6"
+           runargs=(--network ocs-web -e OCS_ALLOW_OPEN=1 "${nocaps[@]}") ;;
+  open)    runargs=(-e OCS_ALLOW_OPEN=1)
+           [ "${#targets[@]}" -gt 0 ] && echo "$L: --open allows everything, targets ignored"
+           targets=() ;;
+  *)       die "unknown mode '$mode' (web, sandbox, open)" ;;
+esac
+
+# ---- targets: IPs into the pf table, names also into the container's /etc/hosts ---------------------------
+hostsfile="$(mktemp -t ocs-hosts)" || exit 1
+ips=()
+cleanup() {
+  [ "${#ips[@]}" -gt 0 ] && sudo -n "$PFCTL" -a "$ANCHOR" -t ocs_allow -T delete "${ips[@]}" >/dev/null 2>&1
+  rm -f "$hostsfile"
+}
+trap cleanup EXIT
+
+printf '127.0.0.1 localhost\n::1 localhost\n' > "$hostsfile"
+if ! is_ip "$MODEL_HOST"; then
+  found="$(resolve "$MODEL_HOST")"; [ -n "$found" ] || die "cannot resolve the model host $MODEL_HOST"
+  for ip in $found; do echo "$ip $MODEL_HOST" >> "$hostsfile"; done
+fi
+for t in "${targets[@]}"; do
+  if is_ip "$t"; then ips+=("$t"); continue; fi
+  h="${t#*://}"; h="${h%%/*}"; h="${h%%:*}"
+  found="$(resolve "$h")"; [ -n "$found" ] || die "cannot resolve $h"
+  for ip in $found; do ips+=("$ip"); echo "$ip $h" >> "$hostsfile"; done
+done
+chmod 0644 "$hostsfile"
+
+if [ "${#ips[@]}" -gt 0 ]; then
+  sudo -n "$PFCTL" -a "$ANCHOR" -t ocs_allow -T add "${ips[@]}" >/dev/null 2>&1 \
+    || die "could not add the targets to the pf table, re-run install.sh"
+  echo "$L: allowed ${targets[*]} (${ips[*]}) for this session"
+fi
+
+# ---- run ------------------------------------------------------------------------------------------------
+[ -f "$OCS_HOME/system-prompt.md" ] && runargs+=(-v "$OCS_HOME/system-prompt.md:/etc/opencode/system-prompt.md:ro")
+# TUI settings and plugin options; the entrypoint copies it to a writable place, since the TUI saves changes
+[ -f "$OCS_HOME/cli.json" ] && runargs+=(-v "$OCS_HOME/cli.json:/etc/opencode/cli.json:ro")
+# opencode plugins: every directory (or symlink to one) in plugins/, mounted read-only
+for p in "$OCS_HOME"/plugins/*; do
+  [ -d "$p" ] || continue
+  real="$(cd -P "$p" && pwd)" || continue
+  runargs+=(-v "$real:/home/agent/.config/opencode/plugins/$(basename "$p"):ro")
+done
+[ "$shell" -eq 1 ] && runargs+=(--entrypoint bash)
+tty=(-i); [ -t 0 ] && [ -t 1 ] && tty=(-it)
+[ "$shell" -eq 0 ] && echo "$L: starting opencode in $proj ($mode)"
+container run --rm "${tty[@]}" --name "ocs-$base-$$" "${runargs[@]}" \
+  --cpus "$OCS_CPUS" --memory "$OCS_MEMORY" \
+  -e OCS_MODEL_URL="$OCS_MODEL_URL" \
+  -v "$hostsfile:/etc/hosts:ro" \
+  -v "$OCS_HOME/opencode.jsonc:/etc/opencode/opencode.jsonc:ro" \
+  -v "$proj:/workspace" \
+  -v "$state:/home/agent/.local/share" \
+  -w /workspace \
+  "$IMAGE_TAG" ${args[@]+"${args[@]}"}

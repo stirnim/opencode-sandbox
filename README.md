@@ -1,0 +1,176 @@
+# opencode-sandbox
+
+Run [opencode](https://github.com/anomalyco/opencode) 2 against a local model server, inside a throwaway
+Linux VM on macOS, with the network policy enforced by the Mac's own firewall.
+
+- **Filesystem:** each session is a fresh [Apple `container`](https://github.com/apple/container) VM that sees
+  only the current project (at `/workspace`) and its own opencode session history. Not your home directory,
+  SSH keys, other projects or your host opencode config.
+- **Network:** pf on the Mac, out of reach of anything in the VM, decides what the sandbox can talk to. Three modes:
+
+  | Mode | Internet | LAN and this Mac | Model server |
+  |---|---|---|---|
+  | `--web` (default) | yes (IPv4) | no | yes |
+  | `--sandbox` | no | no | yes |
+  | `--open` | yes | yes | yes |
+
+  Extra hosts can be allowed per session (`TARGET` arguments).
+- **Inside:** Debian 12 with git, ripgrep, curl and Python. The agent has passwordless `sudo`, so it can install
+  what it needs. Installs vanish with the session; permanent ones go in `extra-packages.txt`.
+- **No secrets:** made for a keyless local server (mlx-serve, vLLM, llama.cpp, LM Studio, Ollama's OpenAI API).
+  Nothing in the VM holds a credential.
+
+## Requirements
+
+- Apple silicon Mac, macOS 26 (Tahoe) or later
+- An OpenAI-compatible model server reachable over the LAN (or on this Mac, listening on its LAN IP)
+- Homebrew, or Apple's `container` installed from its [releases](https://github.com/apple/container/releases)
+- An admin account (`sudo`) for the one-time pf and sudoers setup
+
+## Install
+
+```bash
+git clone git@github.com:<you>/opencode-sandbox.git
+cd opencode-sandbox
+./install.sh
+```
+
+The first run asks for the model server URL, lists its models to pick one, and asks for the context size and a
+command name (default `opencode-sandbox`). Then it:
+
+1. installs Apple's `container` with Homebrew if it is missing, and starts its engine
+2. copies the scripts to `~/.config/opencode-sandbox/lib/` and links the command into `~/.local/bin/`
+3. builds the image (opencode release verified against its GitHub checksum)
+4. installs the pf rules to `/etc/pf.anchors/ocs` and loads them into the `com.apple/ocs` anchor, which macOS
+   already evaluates, so `/etc/pf.conf` is not edited
+5. installs `/etc/sudoers.d/opencode-sandbox`, which lets the launcher check and reload those rules and add
+   session targets without a password (only those exact `pfctl` commands)
+6. runs `--check` to test the policy from inside the VM
+
+Re-run `./install.sh` any time, for example after `git pull` or after changing `config.env`. It keeps your
+configuration files and refreshes everything else.
+
+## Usage
+
+```bash
+cd ~/src/myproject
+opencode-sandbox                     # default mode (web)
+opencode-sandbox --sandbox           # model server only
+opencode-sandbox --open              # no network filter
+opencode-sandbox 10.0.5.20 intranet.example.ch https://app.test:8443   # also allow these hosts
+opencode-sandbox -- --continue       # arguments after -- go to opencode
+opencode-sandbox -- run "summarize this repo"
+opencode-sandbox --shell             # bash in the sandbox instead of opencode
+opencode-sandbox --check             # test the network policy
+opencode-sandbox --rebuild           # force a rebuild (normally automatic, see below)
+```
+
+- Targets can be IPs, CIDR ranges, host names or URLs. The scheme, path and port are dropped, so the whole
+  host is allowed. Names are resolved on the Mac and pinned in the VM's `/etc/hosts`. Targets live in a pf table
+  for the session and are removed on exit.
+- The launcher refuses to mount `/`, your home directory, `~/Documents`, `~/Desktop`, `~/Downloads`,
+  `~/Library`, `~/.config` and `~/.ssh`.
+- The VM's `~/.local/share` is kept per project in `~/.local/share/opencode-sandbox/<project>/`: opencode
+  sessions (so `-- --continue` works) and data written by plugins.
+
+## Configuration
+
+All in `~/.config/opencode-sandbox/`:
+
+| File | What | After a change |
+|---|---|---|
+| `config.env` | model server URL, default mode, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
+| `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants. Mounted read-only | nothing |
+| `system-prompt.md` | system prompt of the build agent, referenced from `opencode.jsonc`. Mounted read-only | nothing |
+| `extra-packages.txt` | Debian packages baked into the image | nothing (the next start rebuilds the image) |
+| `cli.json` (optional) | opencode TUI settings and plugin options, like `~/.config/opencode/cli.json` | nothing |
+| `plugins/` | opencode plugins: directories or symlinks to them, mounted read-only | nothing |
+
+**Plugins.** Put a plugin directory, or a symlink to one, into `plugins/`, as you would into
+`~/.config/opencode/plugins/`. For example
+[opencode-session-stats](https://github.com/stirnim/opencode-session-stats):
+
+```bash
+git clone https://github.com/stirnim/opencode-session-stats.git ~/src/opencode-session-stats
+ln -s ~/src/opencode-session-stats ~/.config/opencode-sandbox/plugins/session-stats
+```
+
+Plugins load without installing anything, so only plugins with no npm dependencies of their own work (the
+plugin API, Solid and OpenTUI come with opencode). Their data lands in the per-project `~/.local/share` (for
+session-stats: `~/.local/share/opencode-sandbox/<project>/opencode-session-stats/`). Plugin options go into
+`cli.json` as `{"plugins": [{"package": "/home/agent/.config/opencode/plugins/<name>", "options": {...}}]}`,
+using the path inside the VM. Plugin code runs inside the VM with the agent's rights, not on the Mac.
+
+**Image rebuilds** happen automatically: the image tag includes the opencode version and a hash of the image
+files and `extra-packages.txt`, so the next start after a change builds a new image and removes the old one.
+
+**System prompt.** The build agent uses `system-prompt.md` instead of opencode's stock 2.x prompt: opencode
+1.19.5's shorter, terser default prompt, with tool names updated for 2.x. Edit the file to change it, or delete
+the `"agent"` block in `opencode.jsonc` to go back to the stock prompt.
+
+To use another model, edit `opencode.jsonc`. To point at another server, change `OCS_MODEL_URL` in `config.env`
+and re-run `./install.sh`, because the pf rules contain the server's address.
+
+**opencode version.** By default (`OCS_OPENCODE_VERSION=host`) the sandbox runs the same opencode 2 version as
+the Mac. After you upgrade opencode on the Mac, the next session builds a matching image and removes the old one.
+Without opencode 2 on the Mac it uses the newest 2.x release, checked on install and on `--rebuild`. Set
+`latest` to always take the newest release, or a fixed version such as `2.4.2` to pin it. Either way the
+download is verified against the checksum GitHub publishes for the release.
+
+## How it works
+
+```
+ opencode-sandbox (bash, on the Mac)
+   ├─ checks pf rules are loaded (reloads them after a reboot, refuses filtered modes if it can't)
+   ├─ adds TARGETs to the pf table <ocs_allow>
+   └─ container run --rm  ── VM on network "ocs" (192.168.65.0/24) or "ocs-web" (192.168.66.0/24)
+                              ├─ /workspace                       ← the project (read-write)
+                              ├─ ~/.local/share                   ← this project's sessions, plugin data
+                              ├─ ~/.config/opencode/plugins/*     ← read-only
+                              ├─ /etc/opencode/*                  ← config, prompt, cli.json (read-only)
+                              └─ /etc/hosts                       ← read-only
+ pf anchor com.apple/ocs filters everything that leaves those subnets
+```
+
+Hardening:
+
+- **Network filtering:** pf filters traffic by the container networks' subnets. In the filtered modes the VM
+  runs without `CAP_NET_ADMIN` and `CAP_NET_RAW`, so even root inside cannot change its address or forge packets
+  to get out of the filtered subnet.
+- **Fails closed:** the launcher will not start `--web` or `--sandbox` unless the rules are loaded. In
+  `--sandbox` mode the VM itself also refuses to start opencode if it can reach the internet.
+- **opencode is locked down:** its config is read-only, and project-level opencode config, autoupdate, model
+  list downloads, free hosted models and Claude Code file loading are disabled.
+- **Throwaway VMs:** `--rm` means nothing the agent does outside `/workspace` survives the session.
+
+## Limits
+
+- **The project is writable,** including `.git` and any `.env` files in it. Keep secrets out of projects you
+  open in the sandbox.
+- **`--web` blocks all private IPv4 ranges** (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16), apart from
+  the model server and targets. Public addresses are open, including networks your Mac reaches over a VPN.
+- **No IPv6 in the sandbox.** Apple's `container` gives VMs no IPv6 route to the outside, in any mode. pf also
+  drops IPv6 from the filtered networks, in case a later version adds it: LAN devices often have global IPv6
+  addresses, which a fixed rule cannot tell apart from the internet.
+- **Target IPs are fixed at session start.** A target behind a CDN whose IP changes needs a new session.
+  Concurrent sessions share the target table, and the first to exit removes its targets.
+- **Apple `container` mount bug:** Node's `fs.cpSync` into the project mount can fail with `EACCES`
+  (`cp -a` and `copyFile` work).
+
+## Uninstall
+
+```bash
+./uninstall.sh            # keeps ~/.config/opencode-sandbox and your sessions
+./uninstall.sh --purge    # removes them too
+```
+
+Apple's `container` stays installed (`brew uninstall container`).
+
+## Troubleshooting
+
+- **"/etc/pf.anchors/ocs does not match config.env":** you changed the URL or a subnet. Re-run `./install.sh`.
+- **"subnet ... is already used":** another container network or a network this Mac is on uses
+  192.168.65.0/24 or 192.168.66.0/24. Pick other /24s in `config.env` and re-run `./install.sh`.
+- **The model server is not reachable:** check `curl <OCS_MODEL_URL>/models` on the Mac, then
+  `opencode-sandbox --check`. The server must listen on its LAN address, not only on 127.0.0.1.
+- **Look around inside:** `opencode-sandbox --shell`, then for example `curl -sI https://example.com`.

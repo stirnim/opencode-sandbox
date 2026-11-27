@@ -1,0 +1,4 @@
+# Debian packages baked into the sandbox image, one per line. Rebuild after editing: <command> --rebuild
+# jq
+# nmap
+# nodejs
