@@ -37,7 +37,6 @@ cp "$REPO/bin/opencode-sandbox" "$REPO/image/Dockerfile" "$REPO/image/ocs-entry"
    "$REPO/templates/pf.conf.in" "$OCS_HOME/lib/"
 chmod 0755 "$LAUNCHER" "$OCS_HOME/lib/ocs-entry"
 [ -f "$OCS_HOME/extra-packages.txt" ] || cp "$REPO/templates/extra-packages.txt" "$OCS_HOME/"
-[ -f "$OCS_HOME/system-prompt.md" ] || cp "$REPO/templates/system-prompt.md" "$OCS_HOME/"
 
 # ---- 3. first-time configuration -----------------------------------------------------------------------
 if [ ! -f "$OCS_HOME/config.env" ] || [ ! -f "$OCS_HOME/opencode.jsonc" ]; then

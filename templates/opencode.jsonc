@@ -9,17 +9,6 @@
   "autoupdate": false,
   "share": "disabled",
   "instructions": ["/etc/opencode/sandbox.md"],
-  // System prompt of the build agent, from system-prompt.md next to this file (mounted read-only).
-  // It is opencode 1.19.5's default prompt, adapted to 2.x tool names (Bash -> Shell, Task -> Subagent,
-  // "ls tool" -> "glob tool"). Remove this "agent" block to use opencode's stock 2.x prompt.
-  // The key must be "prompt": opencode 2 reads this config format through its 1.x compatibility layer, which
-  // maps "prompt" to the system prompt but passes unknown keys such as "system" on as request-body fields,
-  // where OpenAI-compatible servers silently ignore them.
-  "agent": {
-    "build": {
-      "prompt": "{file:./system-prompt.md}"
-    }
-  },
   "provider": {
     "local": {
       "npm": "@ai-sdk/openai-compatible",

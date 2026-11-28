@@ -81,7 +81,6 @@ All in `~/.config/opencode-sandbox/`:
 |---|---|---|
 | `config.env` | model server URL, default mode, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
 | `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants. Mounted read-only | nothing |
-| `system-prompt.md` | system prompt of the build agent, referenced from `opencode.jsonc`. Mounted read-only | nothing |
 | `extra-packages.txt` | Debian packages baked into the image | nothing (the next start rebuilds the image) |
 | `cli.json` (optional) | opencode TUI settings and plugin options, like `~/.config/opencode/cli.json` | nothing |
 | `plugins/` | opencode plugins: directories or symlinks to them, mounted read-only | nothing |
@@ -104,10 +103,6 @@ using the path inside the VM. Plugin code runs inside the VM with the agent's ri
 **Image rebuilds** happen automatically: the image tag includes the opencode version and a hash of the image
 files and `extra-packages.txt`, so the next start after a change builds a new image and removes the old one.
 
-**System prompt.** The build agent uses `system-prompt.md` instead of opencode's stock 2.x prompt: opencode
-1.19.5's shorter, terser default prompt, with tool names updated for 2.x. Edit the file to change it, or delete
-the `"agent"` block in `opencode.jsonc` to go back to the stock prompt.
-
 To use another model, edit `opencode.jsonc`. To point at another server, change `OCS_MODEL_URL` in `config.env`
 and re-run `./install.sh`, because the pf rules contain the server's address.
 
@@ -127,7 +122,7 @@ download is verified against the checksum GitHub publishes for the release.
                               ├─ /workspace                       ← the project (read-write)
                               ├─ ~/.local/share                   ← this project's sessions, plugin data
                               ├─ ~/.config/opencode/plugins/*     ← read-only
-                              ├─ /etc/opencode/*                  ← config, prompt, cli.json (read-only)
+                              ├─ /etc/opencode/*                  ← config, cli.json (read-only)
                               └─ /etc/hosts                       ← read-only
  pf anchor com.apple/ocs filters everything that leaves those subnets
 ```

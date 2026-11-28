@@ -238,7 +238,6 @@ if [ "${#ips[@]}" -gt 0 ]; then
 fi
 
 # ---- run ------------------------------------------------------------------------------------------------
-[ -f "$OCS_HOME/system-prompt.md" ] && runargs+=(-v "$OCS_HOME/system-prompt.md:/etc/opencode/system-prompt.md:ro")
 # TUI settings and plugin options; the entrypoint copies it to a writable place, since the TUI saves changes
 [ -f "$OCS_HOME/cli.json" ] && runargs+=(-v "$OCS_HOME/cli.json:/etc/opencode/cli.json:ro")
 # opencode plugins: every directory (or symlink to one) in plugins/, mounted read-only
