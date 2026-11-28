@@ -102,6 +102,7 @@ using the path inside the VM. Plugin code runs inside the VM with the agent's ri
 
 **Image rebuilds** happen automatically: the image tag includes the opencode version and a hash of the image
 files and `extra-packages.txt`, so the next start after a change builds a new image and removes the old one.
+After each build the launcher stops Apple's container builder VM, which would otherwise keep 2 GB of RAM.
 
 To use another model, edit `opencode.jsonc`. To point at another server, change `OCS_MODEL_URL` in `config.env`
 and re-run `./install.sh`, because the pf rules contain the server's address.

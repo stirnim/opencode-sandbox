@@ -106,6 +106,8 @@ build() {
   container build --build-arg UID="$(id -u)" --build-arg OC_VERSION="$OC_VERSION" \
     --build-arg OC_SHA256="$sha" -t "$IMAGE_TAG" "$ctx"
   rc=$?; rm -rf "$ctx"
+  # the builder VM keeps running after a build and holds 2 GB of RAM; it starts again on the next build
+  container builder stop >/dev/null 2>&1 || :
   [ "$rc" -eq 0 ] || return "$rc"
   # drop older images
   container image ls 2>/dev/null | awk -v r="$OCS_IMAGE" -v t="${IMAGE_TAG#*:}" '$1 == r && $2 != t {print $1":"$2}' \
