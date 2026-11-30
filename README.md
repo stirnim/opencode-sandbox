@@ -154,7 +154,8 @@ Hardening:
   `--sandbox` mode the VM itself also refuses to start opencode if it can reach the internet.
 - **opencode is locked down:** its config is read-only, and project-level opencode config, autoupdate, model
   list downloads, free hosted models and Claude Code file loading are disabled.
-- **Throwaway VMs:** `--rm` means nothing the agent does outside `/workspace` survives the session.
+- **Throwaway VMs:** `--rm` means nothing the agent does outside `/workspace` survives the session. If the
+  launcher is stopped by a signal instead (closed terminal window, `kill`), it removes the VM itself.
 
 ## Limits
 

@@ -212,12 +212,16 @@ esac
 
 # ---- targets: IPs into the pf table, names also into the container's /etc/hosts ---------------------------
 hostsfile="$(mktemp "${TMPDIR:-/tmp}/ocs-hosts.XXXXXX")" || exit 1
-ips=()
+ips=() started=0
 cleanup() {
+  # Only `container run` removes the VM (--rm), on a normal exit. If the launcher is stopped by a signal
+  # (closed terminal window, kill), the VM would keep running, so remove it here.
+  [ "$started" -eq 1 ] && container rm -f "$cname" >/dev/null 2>&1
   [ "${#ips[@]}" -gt 0 ] && sudo -n "$PFCTL" -a "$ANCHOR" -t ocs_allow -T delete "${ips[@]}" >/dev/null 2>&1
   rm -f "$hostsfile"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 # The container's hostname is its name; list it so sudo and friends can resolve it without DNS.
 cname="ocs-$base-$$"
@@ -271,4 +275,9 @@ if [ "$OCS_CLIPBOARD" = on ] && [ "${tty[*]}" = -it ]; then
     echo "$L: OCS_CLIPBOARD=on needs python3 (xcode-select --install), copying will not reach the clipboard" >&2
   fi
 fi
-"${run[@]}"
+
+# In the background with `wait`, so a signal runs the cleanup at once instead of after `container run` exits.
+# <&0 keeps the terminal as its input (bash would give a background command /dev/null).
+started=1
+"${run[@]}" <&0 &
+wait $!
