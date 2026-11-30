@@ -79,7 +79,7 @@ All in `~/.config/opencode-sandbox/`:
 
 | File | What | After a change |
 |---|---|---|
-| `config.env` | model server URL and API key, default mode, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
+| `config.env` | model server URL and API key, default mode, clipboard relay, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
 | `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants, small model (the same model with thinking off). Mounted read-only | nothing |
 | `extra-packages.txt` | Debian packages baked into the image | nothing (the next start rebuilds the image) |
 | `cli.json` (optional) | opencode TUI settings and plugin options, like `~/.config/opencode/cli.json` | nothing |
@@ -114,6 +114,21 @@ the Mac. After you upgrade opencode on the Mac, the next session builds a matchi
 Without opencode 2 on the Mac it uses the newest 2.x release, checked on install and on `--rebuild`. Set
 `latest` to always take the newest release, or a fixed version such as `2.4.2` to pin it. Either way the
 download is verified against the checksum GitHub publishes for the release.
+
+## Copy and paste
+
+The VM has no clipboard. When you copy text in opencode (select it, or use a copy command), opencode sends it
+to the terminal as an OSC 52 escape sequence. Only the terminal can put it on the Mac's clipboard.
+
+- **Ghostty, iTerm2, WezTerm, kitty:** OSC 52 works (in iTerm2, turn on Settings → General → Selection →
+  "Applications in terminal may access clipboard"). Nothing else to do.
+- **Apple Terminal** ignores OSC 52, so opencode says the text was copied, but nothing arrives. Set
+  `OCS_CLIPBOARD=on` in `config.env`. The launcher then runs the container through `lib/ocs-clipboard`, a
+  small Python relay on the Mac: it passes all terminal input and output through unchanged and hands the text
+  of every OSC 52 write to `pbcopy`. It needs `python3` (the Xcode command line tools or Homebrew).
+
+The relay is used only when the launcher runs in a terminal. It keeps the command's exit status, and closing the
+window ends the session as before.
 
 ## How it works
 
@@ -152,6 +167,8 @@ Hardening:
   addresses, which a fixed rule cannot tell apart from the internet.
 - **Target IPs are fixed at session start.** A target behind a CDN whose IP changes needs a new session.
   Concurrent sessions share the target table, and the first to exit removes its targets.
+- **The agent can write to the Mac's clipboard** when OSC 52 works (in the terminal or through `OCS_CLIPBOARD`), at
+  any time, not only when you copy. Look at a command before you paste it into a shell.
 - **Apple `container` mount bug:** Node's `fs.cpSync` into the project mount can fail with `EACCES`
   (`cp -a` and `copyFile` work).
 

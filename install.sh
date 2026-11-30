@@ -33,9 +33,9 @@ echo "container $(container --version | awk '{print $NF; exit}' 2>/dev/null)"
 # ---- 2. files ------------------------------------------------------------------------------------------
 say "Installing files into $OCS_HOME"
 mkdir -p "$OCS_HOME/lib" "$OCS_HOME/plugins"
-cp "$REPO/bin/opencode-sandbox" "$REPO/image/Dockerfile" "$REPO/image/ocs-entry" "$REPO/image/sandbox.md" \
+cp "$REPO/bin/opencode-sandbox" "$REPO/bin/ocs-clipboard" "$REPO/image/Dockerfile" "$REPO/image/ocs-entry" "$REPO/image/sandbox.md" \
    "$REPO/templates/pf.conf.in" "$OCS_HOME/lib/"
-chmod 0755 "$LAUNCHER" "$OCS_HOME/lib/ocs-entry"
+chmod 0755 "$LAUNCHER" "$OCS_HOME/lib/ocs-clipboard" "$OCS_HOME/lib/ocs-entry"
 [ -f "$OCS_HOME/extra-packages.txt" ] || cp "$REPO/templates/extra-packages.txt" "$OCS_HOME/"
 
 # ---- 3. first-time configuration -----------------------------------------------------------------------
@@ -78,8 +78,10 @@ if [ ! -f "$OCS_HOME/config.env" ] || [ ! -f "$OCS_HOME/opencode.jsonc" ]; then
   echo "Wrote $OCS_HOME/config.env and $OCS_HOME/opencode.jsonc (edit them any time)."
 fi
 
-OCS_COMMAND=opencode-sandbox OCS_SBX_SUBNET=192.168.65.0/24 OCS_WEB_SUBNET=192.168.66.0/24
+OCS_COMMAND=opencode-sandbox OCS_SBX_SUBNET=192.168.65.0/24 OCS_WEB_SUBNET=192.168.66.0/24 OCS_CLIPBOARD=off
 . "$OCS_HOME/config.env"
+[ "$OCS_CLIPBOARD" = on ] && ! python3 -c '' >/dev/null 2>&1 \
+  && warn "OCS_CLIPBOARD=on needs python3 (xcode-select --install or brew install python)"
 
 # ---- 4. command ----------------------------------------------------------------------------------------
 say "Linking $BIN_DIR/$OCS_COMMAND"

@@ -25,6 +25,7 @@ die() { echo "$L: $*" >&2; exit 1; }
 [ -f "$OCS_HOME/config.env" ] || die "missing $OCS_HOME/config.env, run install.sh"
 env_mode="${OCS_MODE:-}"
 OCS_MODEL_URL= OCS_MODEL_API_KEY=dummy OCS_MODE=web OCS_CPUS=4 OCS_MEMORY=8G OCS_OPENCODE_VERSION=host OCS_IMAGE=ocs
+OCS_CLIPBOARD=off
 OCS_SBX_SUBNET=192.168.65.0/24 OCS_SBX_SUBNET6=fdb7:c5c4:9789:8985::/64
 OCS_WEB_SUBNET=192.168.66.0/24 OCS_WEB_SUBNET6=fdb7:c5c4:9789:8986::/64
 . "$OCS_HOME/config.env"
@@ -250,13 +251,24 @@ for p in "$OCS_HOME"/plugins/*; do
 done
 [ "$shell" -eq 1 ] && runargs+=(--entrypoint bash)
 tty=(-i); [ -t 0 ] && [ -t 1 ] && tty=(-it)
+run=(container run --rm "${tty[@]}" --name "$cname" "${runargs[@]}"
+  --cpus "$OCS_CPUS" --memory "$OCS_MEMORY"
+  -e OCS_MODEL_URL="$OCS_MODEL_URL" -e OCS_MODEL_API_KEY="$OCS_MODEL_API_KEY"
+  -v "$hostsfile:/etc/hosts:ro"
+  -v "$OCS_HOME/opencode.jsonc:/etc/opencode/opencode.jsonc:ro"
+  -v "$proj:/workspace"
+  -v "$state:/home/agent/.local/share"
+  -w /workspace
+  "$IMAGE_TAG" ${args[@]+"${args[@]}"})
 [ "$shell" -eq 0 ] && echo "$L: starting opencode in $proj ($mode)"
-container run --rm "${tty[@]}" --name "$cname" "${runargs[@]}" \
-  --cpus "$OCS_CPUS" --memory "$OCS_MEMORY" \
-  -e OCS_MODEL_URL="$OCS_MODEL_URL" -e OCS_MODEL_API_KEY="$OCS_MODEL_API_KEY" \
-  -v "$hostsfile:/etc/hosts:ro" \
-  -v "$OCS_HOME/opencode.jsonc:/etc/opencode/opencode.jsonc:ro" \
-  -v "$proj:/workspace" \
-  -v "$state:/home/agent/.local/share" \
-  -w /workspace \
-  "$IMAGE_TAG" ${args[@]+"${args[@]}"}
+
+# OCS_CLIPBOARD=on: relay the terminal through ocs-clipboard, which hands opencode's clipboard copies (OSC 52)
+# to pbcopy, for terminals that ignore OSC 52. Only when attached to a terminal (see README).
+if [ "$OCS_CLIPBOARD" = on ] && [ "${tty[*]}" = -it ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    run=(python3 "$LIB/ocs-clipboard" "${run[@]}")
+  else
+    echo "$L: OCS_CLIPBOARD=on needs python3 (xcode-select --install), copying will not reach the clipboard" >&2
+  fi
+fi
+"${run[@]}"
