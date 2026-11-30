@@ -5,7 +5,7 @@
   // OCS_MODEL_API_KEY in config.env. Do not put real API keys here: the agent can read this file.
   "enabled_providers": ["local"],
   "model": "local/@MODEL_ID@",
-  "small_model": "local/@MODEL_ID@",
+  "small_model": "local/@MODEL_ID@-nothink",
   "autoupdate": false,
   "share": "disabled",
   "instructions": ["/etc/opencode/sandbox.md"],
@@ -30,6 +30,19 @@
             "off": { "reasoningEffort": "none" },
             "high": { "reasoningEffort": "high" }
           }
+        },
+        // The same server model with thinking always off, used as small_model (session titles, summaries),
+        // which is much faster for these short tasks. "id" is the model ID sent to the server.
+        "@MODEL_ID@-nothink": {
+          "id": "@MODEL_ID@",
+          "name": "@MODEL_NAME@ (thinking off)",
+          "reasoning": true,
+          "tool_call": true,
+          "attachment": true,
+          "modalities": { "input": ["text", "image"], "output": ["text"] },
+          "limit": { "context": @CONTEXT@, "output": @OUTPUT@ },
+          "cost": { "input": 0, "output": 0, "cache_read": 0, "cache_write": 0 },
+          "options": { "reasoningEffort": "none" }
         }
       }
     }

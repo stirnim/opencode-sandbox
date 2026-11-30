@@ -80,7 +80,7 @@ All in `~/.config/opencode-sandbox/`:
 | File | What | After a change |
 |---|---|---|
 | `config.env` | model server URL and API key, default mode, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
-| `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants. Mounted read-only | nothing |
+| `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants, small model (the same model with thinking off). Mounted read-only | nothing |
 | `extra-packages.txt` | Debian packages baked into the image | nothing (the next start rebuilds the image) |
 | `cli.json` (optional) | opencode TUI settings and plugin options, like `~/.config/opencode/cli.json` | nothing |
 | `plugins/` | opencode plugins: directories or symlinks to them, mounted read-only | nothing |
