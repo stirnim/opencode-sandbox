@@ -14,7 +14,7 @@ fi
 # TUI settings from the host, copied so the TUI can save changes during the session.
 [ -f /etc/opencode/cli.json ] && cp /etc/opencode/cli.json "$HOME/.config/opencode/cli.json"
 
-curl -s -o /dev/null --max-time 5 "$OCS_MODEL_URL/models" \
+curl -s -o /dev/null --max-time 5 -H "Authorization: Bearer ${OCS_MODEL_API_KEY:-}" "$OCS_MODEL_URL/models" \
   || echo "opencode-sandbox: warning, the model server is not reachable at $OCS_MODEL_URL" >&2
 
 exec opencode "$@"

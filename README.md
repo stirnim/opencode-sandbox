@@ -79,7 +79,7 @@ All in `~/.config/opencode-sandbox/`:
 
 | File | What | After a change |
 |---|---|---|
-| `config.env` | model server URL, default mode, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
+| `config.env` | model server URL and API key, default mode, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
 | `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants. Mounted read-only | nothing |
 | `extra-packages.txt` | Debian packages baked into the image | nothing (the next start rebuilds the image) |
 | `cli.json` (optional) | opencode TUI settings and plugin options, like `~/.config/opencode/cli.json` | nothing |
@@ -105,7 +105,9 @@ files and `extra-packages.txt`, so the next start after a change builds a new im
 After each build the launcher stops Apple's container builder VM, which would otherwise keep 2 GB of RAM.
 
 To use another model, edit `opencode.jsonc`. To point at another server, change `OCS_MODEL_URL` in `config.env`
-and re-run `./install.sh`, because the pf rules contain the server's address.
+and re-run `./install.sh`, because the pf rules contain the server's address. If the server wants an API key,
+set `OCS_MODEL_API_KEY` in `config.env` (default `dummy`). The VM gets it as an environment variable, so the
+agent can read it.
 
 **opencode version.** By default (`OCS_OPENCODE_VERSION=host`) the sandbox runs the same opencode 2 version as
 the Mac. After you upgrade opencode on the Mac, the next session builds a matching image and removes the old one.

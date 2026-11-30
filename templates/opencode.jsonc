@@ -1,8 +1,8 @@
 {
   "$schema": "https://opencode.ai/config.json",
   // opencode config of the sandbox, mounted read-only at /etc/opencode/opencode.jsonc.
-  // Edit freely, changes apply on the next start. The server URL comes from OCS_MODEL_URL in config.env.
-  // Do not put real API keys here: the agent can read this file.
+  // Edit freely, changes apply on the next start. The server URL and API key come from OCS_MODEL_URL and
+  // OCS_MODEL_API_KEY in config.env. Do not put real API keys here: the agent can read this file.
   "enabled_providers": ["local"],
   "model": "local/@MODEL_ID@",
   "small_model": "local/@MODEL_ID@",
@@ -15,7 +15,7 @@
       "name": "Local model server",
       "options": {
         "baseURL": "{env:OCS_MODEL_URL}",
-        "apiKey": "dummy"
+        "apiKey": "{env:OCS_MODEL_API_KEY}"
       },
       "models": {
         "@MODEL_ID@": {
