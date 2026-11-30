@@ -30,7 +30,7 @@ Linux VM on macOS, with the network policy enforced by the Mac's own firewall.
 ## Install
 
 ```bash
-git clone git@github.com:<you>/opencode-sandbox.git
+git clone https://github.com/stirnim/opencode-sandbox.git
 cd opencode-sandbox
 ./install.sh
 ```
@@ -57,7 +57,7 @@ cd ~/src/myproject
 opencode-sandbox                     # default mode (web)
 opencode-sandbox --sandbox           # model server only
 opencode-sandbox --open              # no network filter
-opencode-sandbox 10.0.5.20 intranet.example.ch https://app.test:8443   # also allow these hosts
+opencode-sandbox 10.0.5.20 intranet.example.com https://app.test:8443   # also allow these hosts
 opencode-sandbox -- --continue       # arguments after -- go to opencode
 opencode-sandbox -- run "summarize this repo"
 opencode-sandbox --shell             # bash in the sandbox instead of opencode
@@ -190,3 +190,7 @@ Apple's `container` stays installed (`brew uninstall container`).
 - **The model server is not reachable:** check `curl <OCS_MODEL_URL>/models` on the Mac, then
   `opencode-sandbox --check`. The server must listen on its LAN address, not only on 127.0.0.1.
 - **Look around inside:** `opencode-sandbox --shell`, then for example `curl -sI https://example.com`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
