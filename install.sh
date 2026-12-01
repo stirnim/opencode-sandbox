@@ -28,7 +28,7 @@ if ! command -v container >/dev/null 2>&1; then
   brew install container
 fi
 container system status >/dev/null 2>&1 || { say "Starting the container engine"; container system start --enable-kernel-install; }
-echo "container $(container --version | awk '{print $NF; exit}' 2>/dev/null)"
+echo "container $(container --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 
 # ---- 2. files ------------------------------------------------------------------------------------------
 say "Installing files into $OCS_HOME"

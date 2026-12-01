@@ -97,8 +97,10 @@ image_tag() {
 
 build() {
   local sha ctx rc
+  # awk reads to the end rather than exiting at the match: an early exit closes the pipe while curl is still
+  # writing, and curl reports "(56) Failure writing output to destination".
   sha="$(curl -fsSL "$GH_API/tags/v$OC_VERSION" \
-    | awk '/"name": "opencode-linux-arm64.tar.gz"/ {f=1} f && /"digest":/ {gsub(/.*sha256:|".*/, ""); print; exit}')"
+    | awk '/"name": "opencode-linux-arm64.tar.gz"/ {f=1} f && !done && /"digest":/ {gsub(/.*sha256:|".*/, ""); print; done=1}')"
   [ "${#sha}" -eq 64 ] || die "could not get the checksum of opencode $OC_VERSION from GitHub"
   ctx="$(mktemp -d)" || exit 1
   cp "$LIB/Dockerfile" "$LIB/ocs-entry" "$LIB/sandbox.md" "$ctx/"
