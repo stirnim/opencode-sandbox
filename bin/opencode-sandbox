@@ -255,15 +255,24 @@ fi
 # TUI settings and plugin options; the entrypoint copies it to a writable place, since the TUI saves changes
 [ -f "$OCS_HOME/cli.json" ] && runargs+=(-v "$OCS_HOME/cli.json:/etc/opencode/cli.json:ro")
 # opencode plugins: every directory (or symlink to one) in plugins/, mounted read-only
+searxng_plugin=0
 for p in "$OCS_HOME"/plugins/*; do
-  [ -d "$p" ] || continue
+  if [ ! -d "$p" ]; then
+    [ -L "$p" ] && echo "$L: warning, plugins/$(basename "$p") points to a missing directory, skipped" >&2
+    continue
+  fi
   real="$(cd -P "$p" && pwd)" || continue
   runargs+=(-v "$real:/home/agent/.config/opencode/plugins/$(basename "$p"):ro")
+  grep -qs '"name": *"opencode-searxng"' "$real/package.json" && searxng_plugin=1
 done
 # web search through your own SearXNG: the opencode-searxng plugin reads SEARXNG_URL and SEARXNG_FALLBACK
 if [ -n "$OCS_SEARXNG_URL" ]; then
   runargs+=(-e SEARXNG_URL="$OCS_SEARXNG_URL")
   [ -n "$OCS_SEARXNG_FALLBACK" ] && runargs+=(-e SEARXNG_FALLBACK="$OCS_SEARXNG_FALLBACK")
+  [ "$searxng_plugin" -eq 1 ] || echo "$L: warning, OCS_SEARXNG_URL is set but the opencode-searxng plugin is" \
+    "not in $OCS_HOME/plugins/, so web search uses opencode's hosted providers" >&2
+elif [ "$searxng_plugin" -eq 1 ]; then
+  echo "$L: warning, the opencode-searxng plugin is installed but OCS_SEARXNG_URL is not set, so web search is off" >&2
 fi
 [ "$shell" -eq 1 ] && runargs+=(--entrypoint bash)
 tty=(-i); [ -t 0 ] && [ -t 1 ] && tty=(-it)

@@ -150,6 +150,10 @@ Then, on the next start:
 
 Use an IP address, or a name with an A record: the VM has no IPv6.
 
+The launcher warns at start when only half of this is set up: `OCS_SEARXNG_URL` without the plugin in
+`plugins/` (search would use the hosted providers), or the plugin without `OCS_SEARXNG_URL` (the plugin then
+turns web search off). It also warns about a symlink in `plugins/` whose target is missing, which it skips.
+
 ## Copy and paste
 
 The VM has no clipboard. When you copy text in opencode (select it, or use a copy command), opencode sends it
