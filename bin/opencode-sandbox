@@ -25,7 +25,7 @@ die() { echo "$L: $*" >&2; exit 1; }
 [ -f "$OCS_HOME/config.env" ] || die "missing $OCS_HOME/config.env, run install.sh"
 env_mode="${OCS_MODE:-}"
 OCS_MODEL_URL= OCS_MODEL_API_KEY=dummy OCS_MODE=web OCS_CPUS=4 OCS_MEMORY=8G OCS_OPENCODE_VERSION=host OCS_IMAGE=ocs
-OCS_CLIPBOARD=off
+OCS_CLIPBOARD=off OCS_SEARXNG_URL= OCS_SEARXNG_FALLBACK=
 OCS_SBX_SUBNET=192.168.65.0/24 OCS_SBX_SUBNET6=fdb7:c5c4:9789:8985::/64
 OCS_WEB_SUBNET=192.168.66.0/24 OCS_WEB_SUBNET6=fdb7:c5c4:9789:8986::/64
 . "$OCS_HOME/config.env"
@@ -153,6 +153,8 @@ check() {
             printf "  %-36s %-4s %s\n" "$1" "$r" "$s"; }
       t "model server ($OCS_MODEL_URL)" "curl -fsS -m 5 -o /dev/null -H \"Authorization: Bearer \$OCS_MODEL_API_KEY\" \$OCS_MODEL_URL/models" yes
       t "internet (http://1.1.1.1)"     "curl -sS -m 5 -o /dev/null http://1.1.1.1" '"$inet"'
+      [ -n "${SEARXNG_URL:-}" ] && t "SearXNG ($SEARXNG_URL)" \
+        "curl -fsS -m 5 -o /dev/null \"\${SEARXNG_URL%/}/search?q=test&format=json\"" yes
       [ -n "'"$router"'" ] && t "LAN router (http://'"$router"')" "curl -sS -m 3 -o /dev/null http://'"$router"'" no
       exit $rc' </dev/null || rc=1
   done
@@ -211,6 +213,8 @@ case "$mode" in
            targets=() ;;
   *)       die "unknown mode '$mode' (web, sandbox, open)" ;;
 esac
+# the SearXNG instance for web search is a target in every filtered mode
+[ -n "$OCS_SEARXNG_URL" ] && [ "$mode" != open ] && targets+=("$OCS_SEARXNG_URL")
 
 # ---- targets: IPs into the pf table, names also into the container's /etc/hosts ---------------------------
 hostsfile="$(mktemp "${TMPDIR:-/tmp}/ocs-hosts.XXXXXX")" || exit 1
@@ -235,6 +239,7 @@ fi
 for t in "${targets[@]}"; do
   if is_ip "$t"; then ips+=("$t"); continue; fi
   h="${t#*://}"; h="${h%%/*}"; h="${h%%:*}"
+  if is_ip "$h"; then ips+=("$h"); continue; fi
   found="$(resolve "$h")"; [ -n "$found" ] || die "cannot resolve $h"
   for ip in $found; do ips+=("$ip"); echo "$ip $h" >> "$hostsfile"; done
 done
@@ -255,6 +260,11 @@ for p in "$OCS_HOME"/plugins/*; do
   real="$(cd -P "$p" && pwd)" || continue
   runargs+=(-v "$real:/home/agent/.config/opencode/plugins/$(basename "$p"):ro")
 done
+# web search through your own SearXNG: the opencode-searxng plugin reads SEARXNG_URL and SEARXNG_FALLBACK
+if [ -n "$OCS_SEARXNG_URL" ]; then
+  runargs+=(-e SEARXNG_URL="$OCS_SEARXNG_URL")
+  [ -n "$OCS_SEARXNG_FALLBACK" ] && runargs+=(-e SEARXNG_FALLBACK="$OCS_SEARXNG_FALLBACK")
+fi
 [ "$shell" -eq 1 ] && runargs+=(--entrypoint bash)
 tty=(-i); [ -t 0 ] && [ -t 1 ] && tty=(-it)
 run=(container run --rm "${tty[@]}" --name "$cname" "${runargs[@]}"

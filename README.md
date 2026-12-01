@@ -79,7 +79,7 @@ All in `~/.config/opencode-sandbox/`:
 
 | File | What | After a change |
 |---|---|---|
-| `config.env` | model server URL and API key, default mode, clipboard relay, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
+| `config.env` | model server URL and API key, default mode, clipboard relay, SearXNG URL, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
 | `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants, small model (the same model with thinking off). Mounted read-only | nothing |
 | `extra-packages.txt` | Debian packages baked into the image | nothing (the next start rebuilds the image) |
 | `cli.json` (optional) | opencode TUI settings and plugin options, like `~/.config/opencode/cli.json` | nothing |
@@ -114,6 +114,41 @@ the Mac. After you upgrade opencode on the Mac, the next session builds a matchi
 Without opencode 2 on the Mac it uses the newest 2.x release, checked on install and on `--rebuild`. Set
 `latest` to always take the newest release, or a fixed version such as `2.4.2` to pin it. Either way the
 download is verified against the checksum GitHub publishes for the release.
+
+## Web search
+
+opencode's `webfetch` tool fetches a page directly from the VM and returns it as markdown, so it works in
+`--web` and is blocked in `--sandbox`. Its `websearch` tool sends the query to one of five hosted services built
+into opencode (Exa, Parallel, Firecrawl, Tavily, TinyFish), without an API key. Those see the query, which the
+model writes and which can describe your project, and your public IP. Exa's privacy policy says it trains models
+on queries.
+
+To keep queries away from them, run your own [SearXNG](https://docs.searxng.org/) and use the
+[opencode-searxng](https://github.com/stirnim/opencode-searxng) plugin, which also explains the SearXNG setup:
+
+```bash
+git clone https://github.com/stirnim/opencode-searxng.git ~/src/opencode-searxng
+ln -s ~/src/opencode-searxng ~/.config/opencode-sandbox/plugins/searxng
+```
+
+and set the URL in `config.env`, plus, optionally, a built-in provider for when SearXNG cannot be reached,
+for example away from home:
+
+```bash
+OCS_SEARXNG_URL=http://10.0.0.2:8080
+OCS_SEARXNG_FALLBACK=tavily
+```
+
+Then, on the next start:
+
+- the SearXNG host is a target in every mode, so search also works in `--sandbox`, where `webfetch` and the rest
+  of the internet stay blocked
+- the URL is passed into the VM as `SEARXNG_URL` (and the fallback as `SEARXNG_FALLBACK`), where the plugin
+  picks it up and makes SearXNG the default web search provider. The fallback needs the internet, so it works
+  in `--web` but not in `--sandbox`.
+- `--check` also tests that SearXNG answers
+
+Use an IP address, or a name with an A record: the VM has no IPv6.
 
 ## Copy and paste
 
