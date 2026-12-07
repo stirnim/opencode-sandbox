@@ -28,11 +28,14 @@ RUN test -n "$OC_VERSION" && test -n "$OC_SHA256" \
  && mkdir /tmp/oc && tar -xzf /tmp/oc.tgz -C /tmp/oc \
  && install -m 0755 /tmp/oc/opencode /usr/local/bin/opencode \
  && rm -rf /tmp/oc /tmp/oc.tgz \
- && opencode --version
+ && opencode --version \
+ && rm -rf /tmp/opencode /tmp/.bun-*
 
 # The agent gets passwordless sudo so it can install packages. Each run is a throwaway VM (--rm) with only
 # the project mounted, and the network policy is enforced by pf on the Mac, out of reach of root in here.
 # opencode.jsonc is mounted read-only at /etc/opencode/opencode.jsonc at run time.
+# /tmp/opencode is the scratch dir opencode tells the agent to use: it must belong to agent, not to root (the
+# `opencode --version` check above runs as root and would otherwise leave a root-owned one behind).
 COPY sandbox.md /etc/opencode/sandbox.md
 COPY ocs-entry /usr/local/bin/ocs-entry
 RUN chmod 0644 /etc/opencode/sandbox.md && chmod 0755 /usr/local/bin/ocs-entry \
@@ -40,7 +43,8 @@ RUN chmod 0644 /etc/opencode/sandbox.md && chmod 0755 /usr/local/bin/ocs-entry \
  && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent && chmod 0440 /etc/sudoers.d/agent \
  && install -d -o agent -g agent /home/agent/.local /home/agent/.local/share \
         /home/agent/.local/share/opencode /home/agent/.local/state /home/agent/.cache /home/agent/.config \
-        /home/agent/.config/opencode /home/agent/.config/opencode/plugins
+        /home/agent/.config/opencode /home/agent/.config/opencode/plugins \
+ && install -d -o agent -g agent -m 0700 /tmp/opencode
 
 ENV OPENCODE_CONFIG=/etc/opencode/opencode.jsonc \
     OPENCODE_DISABLE_AUTOUPDATE=true \
