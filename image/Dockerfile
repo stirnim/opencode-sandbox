@@ -46,6 +46,13 @@ RUN chmod 0644 /etc/opencode/sandbox.md && chmod 0755 /usr/local/bin/ocs-entry \
         /home/agent/.config/opencode /home/agent/.config/opencode/plugins \
  && install -d -o agent -g agent -m 0700 /tmp/opencode
 
+# curl in the sandbox sends the User-Agent of a current Chrome on Linux instead of `curl/<version>`, so fetches
+# by the agent do not announce a tool. The format is Chrome's reduced UA string (minor versions are always
+# 0.0.0, Linux is always "X11; Linux x86_64"); bump the major version now and then.
+RUN printf '%s\n' 'user-agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"' \
+        > /home/agent/.curlrc \
+ && chmod 0644 /home/agent/.curlrc
+
 ENV OPENCODE_CONFIG=/etc/opencode/opencode.jsonc \
     OPENCODE_DISABLE_AUTOUPDATE=true \
     OPENCODE_DISABLE_MODELS_FETCH=true \
