@@ -1,11 +1,15 @@
 {
   "$schema": "https://opencode.ai/config.json",
   // opencode config of the sandbox, mounted read-only at /etc/opencode/opencode.jsonc.
-  // Edit freely, changes apply on the next start. The server URL and API key come from OCS_MODEL_URL and
-  // OCS_MODEL_API_KEY in config.env. Do not put real API keys here: the agent can read this file.
-  "enabled_providers": ["local"],
-  "model": "local/@MODEL_ID@",
-  "small_model": "local/@MODEL_ID@-nothink",
+  // Edit freely, changes apply on the next start. Do not put real API keys here: the agent can read this file.
+  //
+  // Add a provider block per model server, and a `profile` line for it in config.env. The profile chosen
+  // there sets the variables below for the session: OCS_MODEL_URL and OCS_MODEL_API_KEY (its url and
+  // api_key), OCS_MODEL and OCS_SMALL_MODEL (its model and small_model), OCS_PROVIDER (the provider of its
+  // model). Every provider takes its server from OCS_MODEL_URL, so only the chosen one is enabled.
+  "enabled_providers": ["{env:OCS_PROVIDER}"],
+  "model": "{env:OCS_MODEL}",
+  "small_model": "{env:OCS_SMALL_MODEL}",
   "autoupdate": false,
   "share": "disabled",
   "instructions": ["/etc/opencode/sandbox.md"],

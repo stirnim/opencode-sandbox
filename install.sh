@@ -68,7 +68,7 @@ if [ ! -f "$OCS_HOME/config.env" ] || [ ! -f "$OCS_HOME/opencode.jsonc" ]; then
 
   esc() { printf '%s' "$1" | sed -e 's/[|&\\]/\\&/g'; }
   if [ ! -f "$OCS_HOME/config.env" ]; then
-    sed -e "s|@MODEL_URL@|$(esc "$url")|" -e "s|@COMMAND@|$(esc "$cmd")|" \
+    sed -e "s|@MODEL_URL@|$(esc "$url")|" -e "s|@MODEL_ID@|$(esc "$model")|g" -e "s|@COMMAND@|$(esc "$cmd")|" \
       "$REPO/templates/config.env" > "$OCS_HOME/config.env"
   fi
   if [ ! -f "$OCS_HOME/opencode.jsonc" ]; then
@@ -79,6 +79,7 @@ if [ ! -f "$OCS_HOME/config.env" ] || [ ! -f "$OCS_HOME/opencode.jsonc" ]; then
 fi
 
 OCS_COMMAND=opencode-sandbox OCS_SBX_SUBNET=192.168.65.0/24 OCS_WEB_SUBNET=192.168.66.0/24 OCS_CLIPBOARD=off
+profile() { :; }   # model server profiles: the launcher reads and checks them
 . "$OCS_HOME/config.env"
 [ "$OCS_CLIPBOARD" = on ] && ! python3 -c '' >/dev/null 2>&1 \
   && warn "OCS_CLIPBOARD=on needs python3 (xcode-select --install or brew install python)"

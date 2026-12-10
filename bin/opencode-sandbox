@@ -2,11 +2,14 @@
 # opencode 2 in a throwaway Apple container VM, with the network policy enforced by pf on this Mac.
 # Installed and kept up to date by install.sh. See README.md.
 #
-# Usage:  cd <project> && opencode-sandbox [MODE] [--shell] [--rebuild] [TARGET ...] [-- ARGS]
+# Usage:  cd <project> && opencode-sandbox [MODE] [--profile NAME] [--shell] [--rebuild] [TARGET ...] [-- ARGS]
 #   MODE      --web      internet yes, LAN and this Mac no, except the model server and TARGETs
 #             --sandbox  only the model server and TARGETs
 #             --open     no network filter (the filesystem stays isolated)
 #             The default is OCS_MODE in config.env (an exported OCS_MODE wins).
+#   --profile NAME
+#             model server profile from config.env. The default is OCS_PROFILE in config.env (an exported
+#             OCS_PROFILE wins), else the first profile there.
 #   TARGET    host, IP, CIDR or URL the sandbox may also reach for this session (the port is ignored)
 #   --shell   start bash instead of opencode; ARGS go to bash then
 #   --rebuild rebuild the image (it is rebuilt automatically when its inputs change)
@@ -23,29 +26,86 @@ L="$(basename "$0")"
 die() { echo "$L: $*" >&2; exit 1; }
 
 [ -f "$OCS_HOME/config.env" ] || die "missing $OCS_HOME/config.env, run install.sh"
-env_mode="${OCS_MODE:-}"
-OCS_MODEL_URL= OCS_MODEL_API_KEY=dummy OCS_MODE=web OCS_CPUS=4 OCS_MEMORY=8G OCS_OPENCODE_VERSION=host OCS_IMAGE=ocs
-OCS_CLIPBOARD=off OCS_SEARXNG_URL= OCS_SEARXNG_FALLBACK=
+
+# Model server profiles, declared in config.env as
+#   profile NAME url=URL model=PROVIDER/MODEL [small_model=PROVIDER/MODEL] [api_key=KEY]
+P_NAME=() P_URL=() P_MODEL=() P_SMALL=() P_KEY=()
+profile() {
+  local name="${1:-}" kv i n
+  [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || die "config.env: invalid profile name '$name'"
+  for n in ${P_NAME[@]+"${P_NAME[@]}"}; do [ "$n" != "$name" ] || die "config.env: profile $name is defined twice"; done
+  i=${#P_NAME[@]}
+  P_NAME[$i]="$name" P_URL[$i]="" P_MODEL[$i]="" P_SMALL[$i]="" P_KEY[$i]=dummy
+  shift
+  for kv in "$@"; do
+    case "$kv" in
+      url=*)         P_URL[$i]="${kv#*=}" ;;
+      model=*)       P_MODEL[$i]="${kv#*=}" ;;
+      small_model=*) P_SMALL[$i]="${kv#*=}" ;;
+      api_key=*)     P_KEY[$i]="${kv#*=}" ;;
+      *) die "config.env: profile $name: unknown setting '$kv' (url, model, small_model, api_key)" ;;
+    esac
+  done
+  [ -n "${P_URL[$i]}" ] || die "config.env: profile $name has no url="
+  case "${P_MODEL[$i]}" in
+    ?*/?*) ;;
+    *) die "config.env: profile $name needs model=PROVIDER/MODEL, as in opencode.jsonc" ;;
+  esac
+  [ -n "${P_SMALL[$i]}" ] || P_SMALL[$i]="${P_MODEL[$i]}"
+  # opencode.jsonc enables one provider, so both models must come from it
+  [ "${P_SMALL[$i]%%/*}" = "${P_MODEL[$i]%%/*}" ] \
+    || die "config.env: profile $name: model and small_model must use the same provider"
+}
+
+env_mode="${OCS_MODE:-}" env_profile="${OCS_PROFILE:-}"
+OCS_MODEL_URL= OCS_MODEL_API_KEY=dummy OCS_PROFILE= OCS_MODE=web OCS_CPUS=4 OCS_MEMORY=8G OCS_OPENCODE_VERSION=host
+OCS_IMAGE=ocs OCS_CLIPBOARD=off OCS_SEARXNG_URL= OCS_SEARXNG_FALLBACK=
 OCS_SBX_SUBNET=192.168.65.0/24 OCS_SBX_SUBNET6=fdb7:c5c4:9789:8985::/64
 OCS_WEB_SUBNET=192.168.66.0/24 OCS_WEB_SUBNET6=fdb7:c5c4:9789:8986::/64
 . "$OCS_HOME/config.env"
 [ -n "$env_mode" ] && OCS_MODE="$env_mode"
-[ -n "$OCS_MODEL_URL" ] || die "OCS_MODEL_URL is not set in $OCS_HOME/config.env"
+[ -n "$env_profile" ] && OCS_PROFILE="$env_profile"
+if [ "${#P_NAME[@]}" -eq 0 ]; then
+  # config.env from before profiles: one server in OCS_MODEL_URL, models set in opencode.jsonc
+  [ -n "$OCS_MODEL_URL" ] || die "no profile in $OCS_HOME/config.env"
+  P_NAME=(default) P_URL=("$OCS_MODEL_URL") P_MODEL=("") P_SMALL=("") P_KEY=("$OCS_MODEL_API_KEY")
+fi
 
 web_gw="${OCS_WEB_SUBNET%/*}"; web_gw="${web_gw%.*}.1"
-hostport="${OCS_MODEL_URL#*://}"; hostport="${hostport%%/*}"
-case "$hostport" in
-  *:*) MODEL_HOST="${hostport%:*}"; MODEL_PORT="${hostport##*:}" ;;
-  *)   MODEL_HOST="$hostport"; case "$OCS_MODEL_URL" in https:*) MODEL_PORT=443 ;; *) MODEL_PORT=80 ;; esac ;;
-esac
+
+url_hostport() {   # URL -> "host port"
+  local hp="${1#*://}"; hp="${hp%%/*}"
+  case "$hp" in
+    *:*) echo "${hp%:*} ${hp##*:}" ;;
+    *)   case "$1" in https:*) echo "$hp 443" ;; *) echo "$hp 80" ;; esac ;;
+  esac
+}
+
+# The profile for this session: OCS_PROFILE (--profile wins), else the first one in config.env.
+select_profile() {
+  local i sel=""
+  [ -n "$OCS_PROFILE" ] || OCS_PROFILE="${P_NAME[0]}"
+  for i in "${!P_NAME[@]}"; do [ "${P_NAME[$i]}" = "$OCS_PROFILE" ] && sel=$i; done
+  [ -n "$sel" ] || die "no profile '$OCS_PROFILE' in config.env (there are: ${P_NAME[*]})"
+  OCS_MODEL_URL="${P_URL[$sel]%/}" OCS_MODEL_API_KEY="${P_KEY[$sel]}"
+  OCS_MODEL="${P_MODEL[$sel]}" OCS_SMALL_MODEL="${P_SMALL[$sel]}" OCS_PROVIDER="${P_MODEL[$sel]%%/*}"
+  set -- $(url_hostport "$OCS_MODEL_URL"); MODEL_HOST="$1" MODEL_PORT="$2"
+}
 
 is_ip() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?$ ]]; }
 resolve() { dscacheutil -q host -a name "$1" | awk '/^ip_address:/ {print $2}' | sort -u; }
 
+# The pf rules allow the model servers of all profiles, so switching profiles needs no install.sh.
 print_pf() {
+  local u rules
+  rules="$(for u in "${P_URL[@]}"; do
+    set -- $(url_hostport "$u")
+    echo "pass  in quick proto tcp from { \$sbx_net \$web_net } to $1 port $2 keep state"
+  done | sort -u)"
   sed -e "s#@SBX_NET@#$OCS_SBX_SUBNET#g" -e "s#@SBX_NET6@#$OCS_SBX_SUBNET6#g" \
       -e "s#@WEB_NET@#$OCS_WEB_SUBNET#g" -e "s#@WEB_NET6@#$OCS_WEB_SUBNET6#g" -e "s#@WEB_GW@#$web_gw#g" \
-      -e "s#@MODEL_HOST@#$MODEL_HOST#g" -e "s#@MODEL_PORT@#$MODEL_PORT#g" "$LIB/pf.conf.in"
+      "$LIB/pf.conf.in" \
+    | MODEL_RULES="$rules" awk '$0 == "@MODEL_RULES@" {print ENVIRON["MODEL_RULES"]; next} {print}'
 }
 
 GH_API=https://api.github.com/repos/anomalyco/opencode/releases
@@ -146,7 +206,7 @@ check() {
   for mode in sandbox web; do
     local inet=no; [ "$mode" = web ] && inet=yes
     echo "--$mode"
-    "$0" "--$mode" --shell -- -c '
+    OCS_PROFILE="$OCS_PROFILE" "$0" "--$mode" --shell -- -c '
       rc=0
       t() { if eval "$2" >/dev/null 2>&1; then r=yes; else r=no; fi
             if [ "$r" = "$3" ]; then s=ok; else s=FAIL; rc=1; fi
@@ -164,7 +224,7 @@ check() {
 }
 
 # ---- arguments ------------------------------------------------------------------------------------------
-mode="$OCS_MODE" shell=0 rebuild=0 targets=() args=()
+mode="$OCS_MODE" shell=0 rebuild=0 check=0 targets=() args=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --web|--sandbox|--open) mode="${1#--}" ;;
@@ -174,14 +234,18 @@ while [ "$#" -gt 0 ]; do
       OC_VERSION="$(resolve_version fresh)" || exit 1; IMAGE_TAG="$(image_tag)"
       build; exit $? ;;
     --print-pf) print_pf; exit $? ;;
-    --check) check; exit $? ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check) check=1 ;;
+    --profile) [ "$#" -ge 2 ] || die "--profile needs a name"; OCS_PROFILE="$2"; shift ;;
+    --profile=*) OCS_PROFILE="${1#*=}" ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --) shift; args=("$@"); break ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) targets+=("$1") ;;
   esac
   shift
 done
+select_profile
+[ "$check" -eq 1 ] && { check; exit $?; }
 
 proj="$(pwd -P)"
 case "$proj" in
@@ -279,13 +343,14 @@ tty=(-i); [ -t 0 ] && [ -t 1 ] && tty=(-it)
 run=(container run --rm "${tty[@]}" --name "$cname" "${runargs[@]}"
   --cpus "$OCS_CPUS" --memory "$OCS_MEMORY"
   -e OCS_MODEL_URL="$OCS_MODEL_URL" -e OCS_MODEL_API_KEY="$OCS_MODEL_API_KEY"
+  -e OCS_PROVIDER="$OCS_PROVIDER" -e OCS_MODEL="$OCS_MODEL" -e OCS_SMALL_MODEL="$OCS_SMALL_MODEL"
   -v "$hostsfile:/etc/hosts:ro"
   -v "$OCS_HOME/opencode.jsonc:/etc/opencode/opencode.jsonc:ro"
   -v "$proj:/workspace"
   -v "$state:/home/agent/.local/share"
   -w /workspace
   "$IMAGE_TAG" ${args[@]+"${args[@]}"})
-[ "$shell" -eq 0 ] && echo "$L: starting opencode in $proj ($mode)"
+[ "$shell" -eq 0 ] && echo "$L: starting opencode in $proj ($mode, profile $OCS_PROFILE)"
 
 # OCS_CLIPBOARD=on: relay the terminal through ocs-clipboard, which hands opencode's clipboard copies (OSC 52)
 # to pbcopy, for terminals that ignore OSC 52. Only when attached to a terminal (see README).

@@ -36,7 +36,8 @@ cd opencode-sandbox
 ```
 
 The first run asks for the model server URL, lists its models to pick one, and asks for the context size and a
-command name (default `opencode-sandbox`). Then it:
+command name (default `opencode-sandbox`). It writes them as the first profile into `config.env` and
+`opencode.jsonc` (see [Model servers](#model-servers)). Then it:
 
 1. installs Apple's `container` with Homebrew if it is missing, and starts its engine
 2. copies the scripts to `~/.config/opencode-sandbox/lib/` and links the command into `~/.local/bin/`
@@ -57,6 +58,7 @@ cd ~/src/myproject
 opencode-sandbox                     # default mode (web)
 opencode-sandbox --sandbox           # model server only
 opencode-sandbox --open              # no network filter
+opencode-sandbox --profile litellm   # another model server profile from config.env
 opencode-sandbox 10.0.5.20 intranet.example.com https://app.test:8443   # also allow these hosts
 opencode-sandbox -- --continue       # arguments after -- go to opencode
 opencode-sandbox -- run "summarize this repo"
@@ -79,8 +81,8 @@ All in `~/.config/opencode-sandbox/`:
 
 | File | What | After a change |
 |---|---|---|
-| `config.env` | model server URL and API key, default mode, clipboard relay, SearXNG URL, command name, CPUs and memory, opencode version, subnets | `./install.sh` for URL, command or subnets; otherwise nothing |
-| `opencode.jsonc` | opencode config of the sandbox: model ID, limits, reasoning variants, small model (the same model with thinking off). Mounted read-only | nothing |
+| `config.env` | model server profiles (URL, model, small model, API key) and which one to use, default mode, clipboard relay, SearXNG URL, command name, CPUs and memory, opencode version, subnets | `./install.sh` for a new model server host or port, the command or subnets; otherwise nothing |
+| `opencode.jsonc` | opencode config of the sandbox: a provider per model server, with model IDs, limits, reasoning variants, small model (the same model with thinking off). Mounted read-only | nothing |
 | `extra-packages.txt` | Debian packages baked into the image | nothing (the next start rebuilds the image) |
 | `cli.json` (optional) | opencode TUI settings and plugin options, like `~/.config/opencode/cli.json` | nothing |
 | `plugins/` | opencode plugins: directories or symlinks to them, mounted read-only | nothing |
@@ -104,16 +106,41 @@ using the path inside the VM. Plugin code runs inside the VM with the agent's ri
 files and `extra-packages.txt`, so the next start after a change builds a new image and removes the old one.
 After each build the launcher stops Apple's container builder VM, which would otherwise keep 2 GB of RAM.
 
-To use another model, edit `opencode.jsonc`. To point at another server, change `OCS_MODEL_URL` in `config.env`
-and re-run `./install.sh`, because the pf rules contain the server's address. If the server wants an API key,
-set `OCS_MODEL_API_KEY` in `config.env` (default `dummy`). The VM gets it as an environment variable, so the
-agent can read it.
+See [Model servers](#model-servers) for switching between servers and models.
 
 **opencode version.** By default (`OCS_OPENCODE_VERSION=host`) the sandbox runs the same opencode 2 version as
 the Mac. After you upgrade opencode on the Mac, the next session builds a matching image and removes the old one.
 Without opencode 2 on the Mac it uses the newest 2.x release, checked on install and on `--rebuild`. Set
 `latest` to always take the newest release, or a fixed version such as `2.4.2` to pin it. Either way the
 download is verified against the checksum GitHub publishes for the release.
+
+## Model servers
+
+`opencode.jsonc` holds a provider block for every server you use, each with its models. `config.env` has a
+`profile` line for each, and says which one the session uses:
+
+```bash
+profile mlx     url=http://192.168.1.10:8000/v1 model=local/Qwen3-Coder small_model=local/Qwen3-Coder-nothink
+profile llama   url=http://192.168.1.10:8080/v1 model=llama/gpt-oss-120b
+profile litellm url=http://10.0.0.7:4000/v1 model=litellm/deepseek-v4.1-flash api_key=sk-...
+OCS_PROFILE=mlx
+```
+
+- `model` and `small_model` are `provider/model key` as in `opencode.jsonc`, from the same provider.
+  `small_model` (session titles and summaries) defaults to `model`.
+- `api_key` defaults to `dummy`. The VM gets it as an environment variable, so the agent can read it.
+- The launcher passes the chosen profile in as `OCS_MODEL_URL`, `OCS_MODEL_API_KEY`, `OCS_PROVIDER`,
+  `OCS_MODEL` and `OCS_SMALL_MODEL`, which `opencode.jsonc` reads with `{env:...}`: every provider's `baseURL`
+  is `{env:OCS_MODEL_URL}`, and only `{env:OCS_PROVIDER}` is enabled.
+
+Switch by changing `OCS_PROFILE` (empty: the first profile), or per session with `--profile NAME`. Neither needs
+`./install.sh`: the pf rules allow the host and port of every profile, so every session can reach all of them.
+Re-run `./install.sh` only when a profile brings a host or port that no other profile has, whether new or
+changed; until then the launcher refuses the filtered modes with "does not match config.env". Another model on a
+known server needs only `opencode.jsonc` and a profile line.
+
+A `config.env` from before profiles, with `OCS_MODEL_URL` and `OCS_MODEL_API_KEY` and the models set directly in
+`opencode.jsonc`, keeps working as a single profile.
 
 ## Web search
 
@@ -201,7 +228,7 @@ Hardening:
 - **The project is writable,** including `.git` and any `.env` files in it. Keep secrets out of projects you
   open in the sandbox.
 - **`--web` blocks all private IPv4 ranges** (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16), apart from
-  the model server and targets. Public addresses are open, including networks your Mac reaches over a VPN.
+  the model servers and targets. Public addresses are open, including networks your Mac reaches over a VPN.
 - **No IPv6 in the sandbox.** Apple's `container` gives VMs no IPv6 route to the outside, in any mode. pf also
   drops IPv6 from the filtered networks, in case a later version adds it: LAN devices often have global IPv6
   addresses, which a fixed rule cannot tell apart from the internet.
@@ -223,10 +250,11 @@ Apple's `container` stays installed (`brew uninstall container`).
 
 ## Troubleshooting
 
-- **"/etc/pf.anchors/ocs does not match config.env":** you changed the URL or a subnet. Re-run `./install.sh`.
+- **"/etc/pf.anchors/ocs does not match config.env":** a profile has a new model server host or port, or
+  you changed a subnet. Re-run `./install.sh`.
 - **"subnet ... is already used":** another container network or a network this Mac is on uses
   192.168.65.0/24 or 192.168.66.0/24. Pick other /24s in `config.env` and re-run `./install.sh`.
-- **The model server is not reachable:** check `curl <OCS_MODEL_URL>/models` on the Mac, then
+- **The model server is not reachable:** check `curl <url>/models` on the Mac, then
   `opencode-sandbox --check`. The server must listen on its LAN address, not only on 127.0.0.1.
 - **Look around inside:** `opencode-sandbox --shell`, then for example `curl -sI https://example.com`.
 
