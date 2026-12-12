@@ -3,6 +3,10 @@
 # defence behind the launcher's own pf check.
 set -u
 
+# Start opencode's background server first, so it boots while the checks below run. The TUI then finds it
+# through its registration file instead of starting one itself and waiting for it (about 0.1s faster).
+opencode serve --service >/dev/null 2>&1 &
+
 if [ "${OCS_ALLOW_OPEN:-0}" != 1 ]; then
   if curl -s -o /dev/null --max-time 3 http://1.1.1.1 \
      || curl -gs -o /dev/null --max-time 3 'http://[2606:4700:4700::1111]'; then
